@@ -147,7 +147,7 @@ void loop() {
     left_int = left_int + left_error;
 
     float right_error = targetWheelSpeeds[1] - rfCount;
-    controlSignals[0] = int(1.5 * right_error + 0.2 * right_int); // TODO: Тут перепутал - нужно чтобы везде первый элемент массива отвечал за ЛЕВО (двигатель, энкодер и т.п.)
+    controlSignals[0] = -int(1.5 * right_error + 0.2 * right_int); // TODO: Тут перепутал - нужно чтобы везде первый элемент массива отвечал за ЛЕВО (двигатель, энкодер и т.п.)
     right_int = right_int + right_error;
 
     // Применение управляющих сигналов к моторам
@@ -231,9 +231,9 @@ void wheelSpeed_RIGHT() {
   lastStateA_RIGHT = currentStateA;
 
   if (direction_RIGHT)
-    pulseCount_RIGHT++;
-  else
     pulseCount_RIGHT--;
+  else
+    pulseCount_RIGHT++;
 }
 
 
