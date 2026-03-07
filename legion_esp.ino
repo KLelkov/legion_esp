@@ -1,16 +1,17 @@
 #include <Arduino.h>           // Для ESP32 необходимо подключить заголовочный файл Arduino
 #include "MessageFormatter.h"  // Подключаем формирователь сообщений
 
+#define PI 3.1415926
 
 // ========================================================
 // Установление пинов управления моторами
 // ========================================================
 
-const byte MOTOR_L_PWM = 1;  // PWM пин переднего левого мотора
-const byte MOTOR_L = 2;      // Направление переднего левого мотора
+const byte MOTOR_R_PWM = 1;  // PWM пин переднего левого мотора
+const byte MOTOR_R = 2;      // Направление переднего левого мотора
 
-const byte MOTOR_R_PWM = 42;  // PWM пин переднего правого мотора
-const byte MOTOR_R = 41;      // Направление переднего правого мотора
+const byte MOTOR_L_PWM = 42;  // PWM пин переднего правого мотора
+const byte MOTOR_L = 41;      // Направление переднего правого мотора
 
 // ----- Передний левый энкодер -----
 const byte ENCODER_PIN_A_LEFT = 5;
@@ -19,7 +20,6 @@ const byte ENCODER_PIN_B_LEFT = 6;
 volatile int pulseCount_LEFT = 0;
 volatile byte lastStateA_LEFT = LOW;
 volatile bool direction_LEFT = true;
-
 
 // ----- Передний правый энкодер -----
 const byte ENCODER_PIN_A_RIGHT = 7;
@@ -30,7 +30,7 @@ volatile byte lastStateA_RIGHT = LOW;
 volatile bool direction_RIGHT = true;
 
 // Количество импульсов на один оборот колеса
-const int ENCODER_PPR_FRONT = 470;
+const int ENCODER_PPR_FRONT = 1240;
 
 // Глобальное время последнего измерения
 unsigned long lastTime = 0;
@@ -46,6 +46,11 @@ unsigned long previousMillis = 0;
 // Прототипы функций прерываний
 void wheelSpeed_LEFT();
 void wheelSpeed_RIGHT();
+
+struct WheelRates {
+  float left;  // rad/s
+  float right; // rad/s
+};
 
 
 void setup() {
@@ -72,36 +77,36 @@ void setup() {
   lastStateA_RIGHT = digitalRead(ENCODER_PIN_A_RIGHT);
   attachInterrupt(digitalPinToInterrupt(ENCODER_PIN_A_RIGHT), wheelSpeed_RIGHT, CHANGE);
 
-  //ESP32Encoder::useInternalWeakPullResistors = puType::up;
-
-  //encoder_left.attachHalfQuad(ENCODER_PIN_A_LEFT, ENCODER_PIN_A_LEFT);
-  //encoder_right.attachHalfQuad(ENCODER_PIN_A_RIGHT, ENCODER_PIN_A_RIGHT);
-  //encoder_left.clearCount();
-  //encoder_right.clearCount();
-
 }
 
-int targetWheelSpeeds[2] = { 0 };
+float targetWheelSpeeds[2] = { 0.0 };
 float left_int = 0.0;
 float right_int = 0.0;
 
 void loop() {
 
-  int speedRight = 0, speedLeft = 0;
+  int velocity10 = 0, rate10 = 0;
+
+  float rps_2_encoder = ENCODER_PPR_FRONT / (2.0 * PI * 10.0);
 
   // Получение данных от Python через Serial
   if (Serial.available() > 0) {
     String receivedLine = Serial.readStringUntil('\n');
     if (receivedLine.length() > 0) {
-      if (parseReceivedMessage(receivedLine, speedLeft, speedRight)) {
-        Serial.print("Получено от Python: speedRight = ");
-        Serial.print(speedLeft);
-        Serial.print(", speedLeft = ");
-        Serial.println(speedRight);
+      if (parseReceivedMessage(receivedLine, velocity10, rate10)) {
+        Serial.print("Получено от Python: velocity*10 = ");
+        Serial.print(velocity10);
+        Serial.print(", rate*10 = ");
+        Serial.println(rate10);
 
         // Задание требуемых скоростей для каждого колеса
-        targetWheelSpeeds[0] = speedLeft;
-        targetWheelSpeeds[1] = speedRight;
+        WheelRates WR = calculateWheelSpeeds(velocity10 / 10.0, rate10 / 10.0);
+        targetWheelSpeeds[0] = WR.left;
+        targetWheelSpeeds[1] = WR.right;
+
+        //left_int = 0;
+        //right_int = 0;
+
 
       } else {
         Serial.print("Ошибка разбора сообщения: ");
@@ -109,13 +114,12 @@ void loop() {
       }
     }
   }
-
   
   int lfCount = 0;
   int rfCount = 0;
   // Отправка данных на Python с заданной периодичностью
   unsigned long currentMillis = millis();
-  if (currentMillis - previousMillis >= CYCLE_TIME) {
+  if (currentMillis - previousMillis >= CYCLE_TIME) {  // 100 ms
     previousMillis = currentMillis;
 
     noInterrupts(); // Защита от прерываний
@@ -130,31 +134,27 @@ void loop() {
 
     interrupts();
 
-    // Расчёт текущих угловых скоростей колёс
-    float wheelSpeeds[2];
-    wheelSpeeds[0] = lfCount;
-    wheelSpeeds[1] = rfCount; 
-    //calculateWheelSpeeds(wheelSpeeds);
+    int desired_encoder_rate_left = targetWheelSpeeds[0] * rps_2_encoder;
+    int desired_encoder_rate_right = targetWheelSpeeds[1] * rps_2_encoder;
   
     // Вычисление управляющих воздействий PID-регулятором
     int controlSignals[2];
-    // Left wheel is moving forward with positive rotation (encoder)
-    // Right wheel is moving forward with negative rotation (encoder)
-    
-    //calculatePID(wheelSpeeds, targetWheelSpeeds, controlSignals);
-    float left_error = targetWheelSpeeds[0] - lfCount;
-    controlSignals[1] = int(1.5 * left_error + 0.2 * left_int); // TODO: Тут перепутал - нужно чтобы везде первый элемент массива отвечал за ЛЕВО (двигатель, энкодер и т.п.)
+  
+    float left_error = desired_encoder_rate_left - lfCount;
+    controlSignals[0] = int(1.8 * left_error + 0.1 * left_int);
     left_int = left_int + left_error;
+    left_int = constrain(left_int, -1000, 1000);
 
-    float right_error = targetWheelSpeeds[1] - rfCount;
-    controlSignals[0] = -int(1.5 * right_error + 0.2 * right_int); // TODO: Тут перепутал - нужно чтобы везде первый элемент массива отвечал за ЛЕВО (двигатель, энкодер и т.п.)
+    float right_error = desired_encoder_rate_right - rfCount;
+    controlSignals[1] = -int(1.8 * right_error + 0.1 * right_int); 
     right_int = right_int + right_error;
+    right_int = constrain(right_int, -1000, 1000);
 
     // Применение управляющих сигналов к моторам
     applyMotorControl(controlSignals);
 
     // Формирование сообщения с помощью функции createMessage()
-    String message = createMessage(lfCount, rfCount);
+    String message = createMessage(lfCount / rps_2_encoder, rfCount / rps_2_encoder);
     // Отправка сформированного сообщения
     Serial.write(message.c_str());
   }
@@ -237,9 +237,29 @@ void wheelSpeed_RIGHT() {
 }
 
 
+WheelRates calculateWheelSpeeds(float vel, float rate)
+{
+  float lb = 0.185;
+  float r = 0.068 / 2.0;
+  float v_left = vel - (rate * lb / 2.0);
+  float v_right = vel + (rate * lb / 2.0);
+
+  float rad_s_left = v_left / r;
+  float rad_s_right = v_right / r;
+  Serial.print("Calculated the rates: ");
+  Serial.print(rad_s_left);
+  Serial.print(" ");
+  Serial.println(rad_s_right);
+
+  WheelRates out;
+  out.left = rad_s_left;
+  out.right = rad_s_right;
+  return out;
+}
+
 
 // ------------- Расчёт угловых скоростей (рад/с) -----------------
-float calculateWheelSpeeds(float wheelSpeeds[2]) {
+float calculateWheelSpeeds1(float wheelSpeeds[2]) {
   unsigned long currentTime = millis();
   float dt = (currentTime - lastTime) / 1000.0f;  // Преобразуем в секунды
   lastTime = currentTime;

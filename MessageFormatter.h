@@ -8,7 +8,7 @@
 //   a, b, c, d - целые числа для объединения в строку
 // Возвращает:
 //   Строку вида "a b c d\n" (числа разделены пробелами, в конце перевод строки)
-String createMessage(int a, int b) {
+String createMessage(float a, float b) {
   return String(a) + " " + String(b) + "\n";
 }
 
