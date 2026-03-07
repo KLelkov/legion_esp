@@ -1,5 +1,6 @@
 #include <Arduino.h>           // Для ESP32 необходимо подключить заголовочный файл Arduino
 #include "MessageFormatter.h"  // Подключаем формирователь сообщений
+//#include <ESP32Encoder.h>
 
 // ========================================================
 // Установление пинов управления моторами
@@ -10,22 +11,6 @@ const byte MOTOR_L = 2;      // Направление переднего лев
 
 const byte MOTOR_R_PWM = 42;  // PWM пин переднего правого мотора
 const byte MOTOR_R = 41;      // Направление переднего правого мотора
-
-// LEDC PWM configuration
-// we’ll use timer 0, 8-bit resolution, ~5 kHz frequency
-//const int PWM_FREQ    = 20000;
-//const int PWM_CHANNEL_L = 0;
-//const int PWM_CHANNEL_R = 1;
-//const int PWM_RESOLUTION = 8;   // 0–255 duty
-
-// ========================================================
-// Настройка энкодеров для четырёх колёс
-// ENCODER_PIN_A_* - Пин A
-// ENCODER_PIN_B_* - Пин B
-// pulseCount_*    - Счетчик импульсов
-// lastStateA_*    - Последнее состояние канала A
-// direction_*     - Флаг направления: true для прямого, false для обратного
-// ========================================================
 
 // ----- Передний левый энкодер -----
 const byte ENCODER_PIN_A_LEFT = 5;
@@ -44,10 +29,8 @@ volatile int pulseCount_RIGHT = 0;
 volatile byte lastStateA_RIGHT = LOW;
 volatile bool direction_RIGHT = true;
 
-
 // Количество импульсов на один оборот колеса
 const int ENCODER_PPR_FRONT = 470;
-
 
 // Глобальное время последнего измерения
 unsigned long lastTime = 0;
@@ -91,12 +74,8 @@ void setup() {
   // Левый передний
   pinMode(ENCODER_PIN_A_LEFT, INPUT);
   pinMode(ENCODER_PIN_B_LEFT, INPUT);
-  //pinMode(ENCODER_PIN_A_LEFT, INPUT_PULLUP);
-  //pinMode(ENCODER_PIN_B_LEFT, INPUT_PULLUP);
   lastStateA_LEFT = digitalRead(ENCODER_PIN_A_LEFT);
   attachInterrupt(digitalPinToInterrupt(ENCODER_PIN_A_LEFT), wheelSpeed_LEFT, CHANGE);
-  //attachInterrupt(digitalPinToInterrupt(ENCODER_PIN_A_LEFT), wheelISR_LEFT, CHANGE);
-
 
   // Правый передний
   pinMode(ENCODER_PIN_A_RIGHT, INPUT);
@@ -104,22 +83,15 @@ void setup() {
   lastStateA_RIGHT = digitalRead(ENCODER_PIN_A_RIGHT);
   attachInterrupt(digitalPinToInterrupt(ENCODER_PIN_A_RIGHT), wheelSpeed_RIGHT, CHANGE);
 
-
-  //ledcAttach(PWM_CHANNEL_L, PWM_FREQ, PWM_RESOLUTION);
-  //ledcWrite(MOTOR_L_PWM, 0);
-
-  //ledcAttach(PWM_CHANNEL_R, PWM_FREQ, PWM_RESOLUTION);
-  //ledcWrite(MOTOR_R_PWM, 0);
-
 }
 
 int targetWheelSpeeds[2] = { 0 };
 float left_int = 0.0;
+float right_int = 0.0;
 
 void loop() {
 
   int speedRight = 0, speedLeft = 0;
-  
 
   // Получение данных от Python через Serial
   if (Serial.available() > 0) {
@@ -130,12 +102,6 @@ void loop() {
         Serial.print(speedLeft);
         Serial.print(", speedLeft = ");
         Serial.println(speedRight);
-
-        int controlSignals[2];
-        controlSignals[0] = speedLeft;
-        controlSignals[1] = speedRight;
-        //applyMotorControl(controlSignals);
-        //left_int = 0;
 
         // Задание требуемых скоростей для каждого колеса
         targetWheelSpeeds[0] = speedLeft;
@@ -163,8 +129,8 @@ void loop() {
 
 
     // Сброс счетчиков для следующего цикла
-    pulseCount_LEFT = 0;
-    pulseCount_RIGHT = 0;
+    //pulseCount_LEFT = 0;
+    //pulseCount_RIGHT = 0;
 
     interrupts();
 
@@ -181,15 +147,19 @@ void loop() {
     controlSignals[1] = int(1.5 * left_error + 0.2 * left_int); // TODO: Тут перепутал - нужно чтобы везде первый элемент массива отвечал за ЛЕВО (двигатель, энкодер и т.п.)
     left_int = left_int + left_error;
 
-  // Применение управляющих сигналов к моторам
-  applyMotorControl(controlSignals);
+    float right_error = targetWheelSpeeds[1] - rfCount;
+    //controlSignals[0] = int(1.5 * right_error + 0.2 * right_int); // TODO: Тут перепутал - нужно чтобы везде первый элемент массива отвечал за ЛЕВО (двигатель, энкодер и т.п.)
+    right_int = right_int + right_error;
+
+    // Применение управляющих сигналов к моторам
+    //applyMotorControl(controlSignals);
 
     // Формирование сообщения с помощью функции createMessage()
     String message = createMessage(lfCount, rfCount);
     // Отправка сформированного сообщения
     Serial.write(message.c_str());
-    Serial.print(" -> ");
-    Serial.println(left_error);
+    //Serial.print(" -> ");
+    //Serial.println(left_error);
   }
 
   
