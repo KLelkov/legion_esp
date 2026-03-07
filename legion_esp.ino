@@ -39,8 +39,10 @@ unsigned long lastTime = 0;
 int pulseCountPrev[2] = {0};  
 
 // Период основного цикла отправки данных (мс)
-const unsigned long CYCLE_TIME = 100;
+const float rps_2_encoder = ENCODER_PPR_FRONT / (2.0 * PI * 100.0);
+const unsigned long CYCLE_TIME = 10;
 unsigned long previousMillis = 0;
+unsigned long previousFBMillis = 0;
 
 // --------------------------------------------------------------------
 // Прототипы функций прерываний
@@ -82,18 +84,18 @@ void setup() {
 float targetWheelSpeeds[2] = { 0.0 };
 float left_int = 0.0;
 float right_int = 0.0;
+float left_last = 0.0;
+float right_last = 0.0;
 
 void loop() {
-
-  int velocity10 = 0, rate10 = 0;
-
-  float rps_2_encoder = ENCODER_PPR_FRONT / (2.0 * PI * 10.0);
 
   // Получение данных от Python через Serial
   if (Serial.available() > 0) {
     String receivedLine = Serial.readStringUntil('\n');
     if (receivedLine.length() > 0) {
+      int velocity10 = 0, rate10 = 0;
       if (parseReceivedMessage(receivedLine, velocity10, rate10)) {
+        
         Serial.print("Получено от Python: velocity*10 = ");
         Serial.print(velocity10);
         Serial.print(", rate*10 = ");
@@ -104,8 +106,8 @@ void loop() {
         targetWheelSpeeds[0] = WR.left;
         targetWheelSpeeds[1] = WR.right;
 
-        //left_int = 0;
-        //right_int = 0;
+        left_int = 0;
+        right_int = 0;
 
 
       } else {
@@ -117,9 +119,9 @@ void loop() {
   
   int lfCount = 0;
   int rfCount = 0;
-  // Отправка данных на Python с заданной периодичностью
+  
   unsigned long currentMillis = millis();
-  if (currentMillis - previousMillis >= CYCLE_TIME) {  // 100 ms
+  if (currentMillis - previousMillis >= CYCLE_TIME) { 
     previousMillis = currentMillis;
 
     noInterrupts(); // Защита от прерываний
@@ -141,22 +143,29 @@ void loop() {
     int controlSignals[2];
   
     float left_error = desired_encoder_rate_left - lfCount;
-    controlSignals[0] = int(1.8 * left_error + 0.1 * left_int);
+    controlSignals[0] = int(2.5 * left_error + 0.2 * (left_error - left_last) + 1.1 * left_int);
     left_int = left_int + left_error;
+    left_last = left_error;
     left_int = constrain(left_int, -1000, 1000);
 
     float right_error = desired_encoder_rate_right - rfCount;
-    controlSignals[1] = -int(1.8 * right_error + 0.1 * right_int); 
+    controlSignals[1] = -int(2.5 * right_error + 0.2 * (right_error - right_last) + 1.1 * right_int); 
     right_int = right_int + right_error;
+    right_last = right_error;
     right_int = constrain(right_int, -1000, 1000);
 
     // Применение управляющих сигналов к моторам
     applyMotorControl(controlSignals);
 
-    // Формирование сообщения с помощью функции createMessage()
-    String message = createMessage(lfCount / rps_2_encoder, rfCount / rps_2_encoder);
-    // Отправка сформированного сообщения
-    Serial.write(message.c_str());
+    // Отправка данных на Python с заданной периодичностью
+    if (currentMillis - previousFBMillis >= 200)
+    {
+      previousFBMillis = currentMillis;
+      // Формирование сообщения с помощью функции createMessage()
+      String message = createMessage(lfCount / rps_2_encoder, rfCount / rps_2_encoder);
+      // Отправка сформированного сообщения
+      Serial.write(message.c_str());
+    }
   }
 
 }
