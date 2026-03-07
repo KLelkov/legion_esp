@@ -1,6 +1,6 @@
 #include <Arduino.h>           // Для ESP32 необходимо подключить заголовочный файл Arduino
 #include "MessageFormatter.h"  // Подключаем формирователь сообщений
-//#include <ESP32Encoder.h>
+
 
 // ========================================================
 // Установление пинов управления моторами
@@ -42,21 +42,10 @@ int pulseCountPrev[2] = {0};
 const unsigned long CYCLE_TIME = 100;
 unsigned long previousMillis = 0;
 
-// PID-коэффициенты [P, I, D] для каждого колеса
-const float coefs[2][3] = {
-    {1.0, -0.1, 0.00},  // L
-    {1.0, -0.1, 0.00}   // R
-};
-
-// Хранение состояния PID-контроллера
-float previous_error[2] = { 0 };  // Предыдущая ошибка для каждого колеса
-float integral[2] = { 0 };        // Интегральная составляющая для каждого колеса
-
 // --------------------------------------------------------------------
 // Прототипы функций прерываний
 void wheelSpeed_LEFT();
 void wheelSpeed_RIGHT();
-//void IRAM_ATTR wheelISR_LEFT();
 
 
 void setup() {
@@ -82,6 +71,13 @@ void setup() {
   pinMode(ENCODER_PIN_B_RIGHT, INPUT);
   lastStateA_RIGHT = digitalRead(ENCODER_PIN_A_RIGHT);
   attachInterrupt(digitalPinToInterrupt(ENCODER_PIN_A_RIGHT), wheelSpeed_RIGHT, CHANGE);
+
+  //ESP32Encoder::useInternalWeakPullResistors = puType::up;
+
+  //encoder_left.attachHalfQuad(ENCODER_PIN_A_LEFT, ENCODER_PIN_A_LEFT);
+  //encoder_right.attachHalfQuad(ENCODER_PIN_A_RIGHT, ENCODER_PIN_A_RIGHT);
+  //encoder_left.clearCount();
+  //encoder_right.clearCount();
 
 }
 
@@ -129,8 +125,8 @@ void loop() {
 
 
     // Сброс счетчиков для следующего цикла
-    //pulseCount_LEFT = 0;
-    //pulseCount_RIGHT = 0;
+    pulseCount_LEFT = 0;
+    pulseCount_RIGHT = 0;
 
     interrupts();
 
@@ -142,27 +138,27 @@ void loop() {
   
     // Вычисление управляющих воздействий PID-регулятором
     int controlSignals[2];
+    // Left wheel is moving forward with positive rotation (encoder)
+    // Right wheel is moving forward with negative rotation (encoder)
+    
     //calculatePID(wheelSpeeds, targetWheelSpeeds, controlSignals);
     float left_error = targetWheelSpeeds[0] - lfCount;
     controlSignals[1] = int(1.5 * left_error + 0.2 * left_int); // TODO: Тут перепутал - нужно чтобы везде первый элемент массива отвечал за ЛЕВО (двигатель, энкодер и т.п.)
     left_int = left_int + left_error;
 
     float right_error = targetWheelSpeeds[1] - rfCount;
-    //controlSignals[0] = int(1.5 * right_error + 0.2 * right_int); // TODO: Тут перепутал - нужно чтобы везде первый элемент массива отвечал за ЛЕВО (двигатель, энкодер и т.п.)
+    controlSignals[0] = int(1.5 * right_error + 0.2 * right_int); // TODO: Тут перепутал - нужно чтобы везде первый элемент массива отвечал за ЛЕВО (двигатель, энкодер и т.п.)
     right_int = right_int + right_error;
 
     // Применение управляющих сигналов к моторам
-    //applyMotorControl(controlSignals);
+    applyMotorControl(controlSignals);
 
     // Формирование сообщения с помощью функции createMessage()
     String message = createMessage(lfCount, rfCount);
     // Отправка сформированного сообщения
     Serial.write(message.c_str());
-    //Serial.print(" -> ");
-    //Serial.println(left_error);
   }
 
-  
 }
 
 
@@ -220,7 +216,6 @@ void wheelSpeed_LEFT() {
 }
 
 
-
 // Правый передний
 void wheelSpeed_RIGHT() {
   byte currentStateA = digitalRead(ENCODER_PIN_A_RIGHT);
@@ -241,43 +236,6 @@ void wheelSpeed_RIGHT() {
     pulseCount_RIGHT--;
 }
 
-
-// ---------------------- PID-регулятор --------------------------
-void calculatePID(const float current_vel[2], const int requir_vel[2], int control_input[2]) {
-  // Временная переменная для производной составляющей
-  float derivative;
-  float required_vel[2];
-
-  required_vel[0] = (float)requir_vel[0];
-  required_vel[1] = (float)requir_vel[1];
-
-  // Цикл по всем 2 колесам
-  for (int i = 0; i < 2; i++) {
-    // Рассчитываем ошибку регулирования
-    float error = required_vel[i] - current_vel[i];
-
-    // Обновляем интегральную составляющую (с насыщением)
-    integral[i] += error;
-    // Ограничение интегральной составляющей (антивиндкап)
-    if (integral[i] > 100) integral[i] = 100;
-    if (integral[i] < -100) integral[i] = -100;
-
-    // Рассчитываем производную составляющую
-    derivative = error - previous_error[i];
-
-    // Сохраняем текущую ошибку для следующей итерации
-    previous_error[i] = error;
-
-    // Вычисляем управляющее воздействие (ПИД-закон)
-    control_input[i] = coefs[i][0] * error +        // Пропорциональная
-                       coefs[i][1] * integral[i] +  // Интегральная
-                       coefs[i][2] * derivative;    // Дифференциальная
-
-    // Ограничение выходного сигнала (по необходимости)
-    if (control_input[i] > 255) control_input[i] = 255;
-    if (control_input[i] < -255) control_input[i] = -255;
-  }
-}
 
 
 // ------------- Расчёт угловых скоростей (рад/с) -----------------
